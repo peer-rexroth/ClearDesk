@@ -3559,6 +3559,7 @@ function normalizeData(){
   allTasksHiddenProjectIds = allTasksHiddenProjectIds.filter(id=>projects.some(p=>p.id===id));
   normalizeNotes();
   normalizePrompts();
+  foldRead();
 }
 function load(){
   try{
@@ -3599,8 +3600,26 @@ function load(){
     prompts = []; promptFolders = []; deletedPromptIds = []; deletedPromptFolderIds = []; promptGlobals = []; deletedPromptGlobalIds = []; normalizePrompts();
   }
 }
+// Which tasks / subtasks / steps are folded is stored ON them (`collapsed: true`; absent = unfolded), so it is saved with the data, travels in the linked file and an export, and is the same in the list and the board.
+// The three Sets are the fast in-memory copy the renderers read: foldWrite() puts them into the data before every save, foldRead() rebuilds them from the data after a load, import or merge.
+// A fold change does not touch `updatedAt` (it is not an edit of the task).
+function foldWrite(){
+  const mark = (node, set)=>{ if(set.has(node.id) && (node.subtasks||[]).length) node.collapsed = true; else if('collapsed' in node) delete node.collapsed; };
+  [tasks, trashedTasks].forEach(list=>(Array.isArray(list) ? list : []).forEach(t=>{
+    mark(t, collapsedTaskIds);
+    (t.subtasks||[]).forEach(sb=>{ mark(sb, collapsedSubIds); (sb.subtasks||[]).forEach(st=>mark(st, collapsedSubSubIds)); });
+  }));
+}
+function foldRead(){
+  collapsedTaskIds.clear(); collapsedSubIds.clear(); collapsedSubSubIds.clear();
+  [tasks, trashedTasks].forEach(list=>(Array.isArray(list) ? list : []).forEach(t=>{
+    if(t.collapsed===true && (t.subtasks||[]).length) collapsedTaskIds.add(t.id);
+    (t.subtasks||[]).forEach(sb=>{ if(sb.collapsed===true && (sb.subtasks||[]).length) collapsedSubIds.add(sb.id); (sb.subtasks||[]).forEach(st=>{ if(st.collapsed===true && (st.subtasks||[]).length) collapsedSubSubIds.add(st.id); }); });
+  }));
+}
 // Everything that is saved to localStorage and to the linked file. (Per-device choices — theme, mode, sidebar — are not in it.)
 function dataPayload(){
+  foldWrite();
   return { projects, tasks, deletedTaskIds, deletedProjectIds, trashedTasks, purgedTaskIds, notes, noteFolders, deletedNoteIds, deletedNoteFolderIds, prompts, promptFolders, deletedPromptIds, deletedPromptFolderIds, promptGlobals, deletedPromptGlobalIds, allTasksHiddenProjectIds, projectsPrefsAt, filterProjectId, filterStatus, filterPriority, filterTags, myDayFilter, thisWeekFilter, overdueFilter, sortBy, viewMode, uiScale };
 }
 let storageFullWarned = false;
@@ -5640,7 +5659,7 @@ function toggleTaskCollapse(taskId){
     collapsedTaskIds.add(taskId);
     if(inlineAddSubtaskTaskId===taskId){ inlineAddSubtaskTaskId=null; inlineAddParentSubId=null; inlineAddParentStepId=null; }
   }
-  render();
+  save(); render();
 }
 function toggleTaskCollapseDeep(taskId){
   const t = tasks.find(x=>x.id===taskId); if(!t) return;
@@ -5669,7 +5688,7 @@ function toggleTaskCollapseDeep(taskId){
     stepsWithSubSteps.forEach(ss=>collapsedSubSubIds.add(ss.id));
     if(inlineAddSubtaskTaskId===taskId){ inlineAddSubtaskTaskId=null; inlineAddParentSubId=null; inlineAddParentStepId=null; }
   }
-  render();
+  save(); render();
 }
 function toggleSubCollapse(subId){
   if(collapsedSubIds.has(subId)){
@@ -5678,7 +5697,7 @@ function toggleSubCollapse(subId){
     collapsedSubIds.add(subId);
     if(inlineAddParentSubId===subId){ inlineAddSubtaskTaskId=null; inlineAddParentSubId=null; inlineAddParentStepId=null; }
   }
-  render();
+  save(); render();
 }
 function toggleSubSubCollapse(stepId){
   if(collapsedSubSubIds.has(stepId)){
@@ -5687,7 +5706,7 @@ function toggleSubSubCollapse(stepId){
     collapsedSubSubIds.add(stepId);
     if(inlineAddParentStepId===stepId){ inlineAddSubtaskTaskId=null; inlineAddParentSubId=null; inlineAddParentStepId=null; }
   }
-  render();
+  save(); render();
 }
 // A subtask/step with zero children today has no chevron at all (there's
 // nothing to expand/collapse), which meant list view had no way to open the
@@ -5739,7 +5758,7 @@ function toggleCollapseAllTasks(){
       });
     });
   });
-  render();
+  save(); render();
 }
 function updateCollapseAllIcon(){
   const list = getVisibleTasksForCollapse();
@@ -13607,6 +13626,7 @@ function handleFileImport(event){
 // import is exempt.
 function mergeData(data, opts){
   const respectTombstones = !opts || opts.respectTombstones !== false;
+  foldWrite();                                                             // the local fold state goes into the tasks first, so a merge cannot lose it
   let added=0, updated=0;
   (data.deletedProjectIds||[]).forEach(dp=>{
     const existing = deletedProjectIds.find(x=>x.id===dp.id);
@@ -13668,6 +13688,7 @@ function mergeData(data, opts){
   const nm = mergeNotesData(data, respectTombstones); added += nm.added; updated += nm.updated;
   const pm = mergePromptsData(data, respectTombstones); added += pm.added; updated += pm.updated;
   const gm = mergePromptGlobals(data, respectTombstones); added += gm.added; updated += gm.updated;
+  foldRead();
   return {added, updated};
 }
 function applyImport(mode){

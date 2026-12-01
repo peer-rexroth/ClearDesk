@@ -204,3 +204,38 @@ test('openAddSubStepForStep opens the sub-step add-box for a step that has zero 
   assertEqual(inlineAddParentStepId, 'st1');
   assertFalse(collapsedSubSubIds.has('st1'), 'opening the add-box should un-collapse the step');
 });
+
+// ── Fold state is stored on the task (collapsed: true), same in list and board ──
+test('foldWrite stores what is folded on the task, subtask and step; unfolded nodes carry no flag', function () {
+  var sub = function (id, k) { return { id: id, text: id, done: false, subtasks: k || [] }; };
+  tasks = [{ id: 'fa', title: 'A', subtasks: [sub('fs1', [sub('fst1', [sub('fss1')])]), sub('fs2')] }, { id: 'fb', title: 'B', collapsed: true, subtasks: [sub('fs3')] }];
+  trashedTasks = [];
+  collapsedTaskIds.clear(); collapsedSubIds.clear(); collapsedSubSubIds.clear();
+  collapsedTaskIds.add('fa'); collapsedSubIds.add('fs1'); collapsedSubSubIds.add('fst1'); collapsedSubIds.add('fs2');   // fs2 has no steps: no flag
+  foldWrite();
+  assertEqual(tasks[0].collapsed, true, 'task');
+  assertEqual(tasks[0].subtasks[0].collapsed, true, 'subtask with steps');
+  assertEqual(tasks[0].subtasks[0].subtasks[0].collapsed, true, 'step with sub-steps');
+  assertTrue(!('collapsed' in tasks[0].subtasks[1]), 'a subtask with nothing under it carries no flag');
+  assertTrue(!('collapsed' in tasks[1]), 'a task that is unfolded in memory loses a stale flag');
+});
+
+test('foldRead rebuilds the in-memory sets from the data (a load, an import, a merge)', function () {
+  var sub = function (id, k) { return { id: id, text: id, done: false, subtasks: k || [] }; };
+  tasks = [{ id: 'ra', title: 'A', collapsed: true, subtasks: [sub('rs1', [sub('rst1', [sub('rss1')])])] }, { id: 'rb', title: 'B', subtasks: [sub('rs2')] }];
+  tasks[0].subtasks[0].collapsed = true; tasks[0].subtasks[0].subtasks[0].collapsed = true;
+  trashedTasks = [];
+  collapsedTaskIds.add('stale'); collapsedSubIds.add('stale');
+  foldRead();
+  assertTrue(collapsedTaskIds.has('ra') && !collapsedTaskIds.has('rb') && !collapsedTaskIds.has('stale'), 'tasks');
+  assertTrue(collapsedSubIds.has('rs1') && collapsedSubSubIds.has('rst1'), 'subtasks and steps');
+});
+
+test('the data payload carries the fold state, and folding saves without touching updatedAt', function () {
+  assertTrue(/foldWrite\(\)/.test(dataPayload.toString()), 'every save and export includes it');
+  ['toggleTaskCollapse', 'toggleTaskCollapseDeep', 'toggleSubCollapse', 'toggleSubSubCollapse', 'toggleCollapseAllTasks'].forEach(function (n) {
+    var src = globalThis[n].toString();
+    assertTrue(/save\(\)/.test(src) && !/updatedAt/.test(src), n + ' saves and leaves updatedAt alone');
+  });
+  assertTrue(/foldRead\(\)/.test(normalizeData.toString()) && /foldRead\(\)/.test(mergeData.toString()), 'load, import and merge rebuild the sets');
+});

@@ -585,7 +585,13 @@ the others:
   task/subtask/step ids whose children are collapsed, all three read by both
   `renderList()` and `boardCardHtml()` (`collapsedSubSubIds`, step-level
   collapse, is new alongside sub-steps, and board renders sub-steps too —
-  see "Views and where features live" above). Any function that mutates
+  see "Views and where features live" above). **They are persisted on the data**:
+  a folded task / subtask / step carries `collapsed: true` (absent = unfolded), so
+  the fold state is saved with the data, travels in the linked file and an export,
+  and is the same in list and board. The Sets are the in-memory copy the renderers
+  read: `foldWrite()` (called from `dataPayload()` and at the start of `mergeData`)
+  puts them into the tasks, `foldRead()` (end of `normalizeData()` and `mergeData`)
+  rebuilds them. A toggle calls `save()` and never touches `updatedAt`. Any function that mutates
   these must call the general `render()`, not `renderList()` or
   `renderBoard()` specifically — this exact mistake (calling the wrong one)
   has caused several real "the button does nothing" bugs.
